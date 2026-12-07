@@ -1,4 +1,4 @@
-# CopySpeech read aloud
+# CopySpeech-DSH
 
 A DeepSeek Harness plugin that reads assistant replies aloud through the running CopySpeech desktop app.
 
@@ -28,7 +28,7 @@ Open the panel from the sidebar. When **Read new replies aloud** is on, **Read o
 1. Call `plugin_manager` with `action: install_bundle` and the absolute path of the folder where you cloned this repo:
 
    ```
-   target: C:\path\to\copyspeech-dsh
+   target: C:\path\to\CopySpeech-DSH
    ```
 
 2. Open **Plugins** and check that **CopySpeech read aloud** is installed.
