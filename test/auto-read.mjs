@@ -535,7 +535,7 @@ async function main() {
      The app strips newlines before it speaks, so an excerpt fragment is one
      flat run of words: the top block is followed directly by the bottom block,
      with the omitted middle absent from the caption text. */
-  /* The painted word is whichever rendered word the difference-blend pill
+  /* The painted word is whichever rendered word the highlight pill
      covers. Its box pads the word by MARK_PADDING_X/Y, so the word's center
      sits inside the pill. */
   async function paintReport(page) {

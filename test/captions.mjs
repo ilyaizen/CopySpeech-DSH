@@ -3,7 +3,7 @@
  *
  * Loads the real client.js into a stub-host page, fakes the
  * CopySpeech control server on 127.0.0.1:43117, starts one message reading, and
- * asserts the difference-blend pill paints over the spoken word. Further checks
+ * asserts the highlight pill paints over the spoken word. Further checks
  * cover a scrolled document, a scrolled chat scrollport, and a scrolled window.
  *
  * Run from the repo root:  bun test/captions.mjs
@@ -306,8 +306,8 @@ async function movingReading(browser) {
   check(first.connected === true, "the pill stays connected");
   check(first.visible === true, "the pill is visible");
   check(first.position === "fixed", "the pill is position: fixed");
-  check(first.blend === "difference", "the pill uses mix-blend-mode: difference");
-  check(first.background === "rgb(255, 255, 255)", "the pill has a white fill");
+  check(first.blend === "normal", "the pill uses no blend mode");
+  check(first.background === "rgba(255, 208, 0, 0.35)", "the pill has a translucent accent fill");
   check(first.zIndex === "2147483646", "the pill paints above the host UI");
   check(startedAt !== null, "the fake /speak started the clock");
 

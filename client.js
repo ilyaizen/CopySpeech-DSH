@@ -87,12 +87,14 @@ window.__ModuleLoader__.load({
     const FOLLOW_ANCHOR = 0.34;
     /* A manual scroll pauses following for a few seconds. */
     const FOLLOW_PAUSE_MS = 5000;
-    /* The difference-blend pill: absolute div with white fill, mix-blend-mode
-     * difference, pointer-events none. The white fill inverts the pill area so
-     * the word reads as black on light pages, white on dark pages. */
+    /* The highlight pill: one fixed div with a translucent accent fill and
+     * pointer-events none. Appended to document.documentElement so it paints
+     * over the word. No blend mode, so the page below stays out of a backdrop
+     * group. */
     const MARK_PADDING_X = 4;
     const MARK_PADDING_Y = 2;
     const MARK_RADIUS_PX = 4;
+    const MARK_FILL = "rgba(255, 208, 0, 0.35)";
     /* The mark's glide duration. The pill glides position and width together. */
     const MARK_TRANSITION_MS = 120;
     /* Per-frame cap so a heavy frame does not skip ahead. */
@@ -457,11 +459,12 @@ window.__ModuleLoader__.load({
       scroller: null,
       watchedScroller: null,
       activeToken: -1,
-      /* The difference-blend pill: one fixed div with white fill and
-         mix-blend-mode difference. Appended to document.documentElement so
-         the word is inside the inverted backdrop. */
+      /* The highlight pill: one fixed div with a translucent accent fill.
+         Appended to document.documentElement so it paints over the word. */
       mark: null,
       paintedRange: null,
+      /* The pill's visible rect, including a glide in progress. */
+      drawn: null,
       tween: null,
       lastScrollAt: 0,
       followPausedUntil: 0
@@ -1030,7 +1033,7 @@ window.__ModuleLoader__.load({
       return map;
     }
 
-    /* Clear the difference-blend pill and any running tween. */
+    /* Clear the highlight pill and any running tween. */
     function clearHighlight() {
       cancelTween();
       if (reading.mark !== null) {
@@ -1038,6 +1041,7 @@ window.__ModuleLoader__.load({
         reading.mark = null;
       }
       reading.paintedRange = null;
+      reading.drawn = null;
     }
 
     /* Drop the mark element. */
@@ -1078,15 +1082,8 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /** Extra swift easing in: most of the travel happens early, then it settles. */
-    const easeGlide = cubicBezier(0, 0.5, 0, 1);
-
-    /* Get numeric value from a CSS pixel string. */
-    function markOffset(value) {
-      if (value === undefined || value === null || value === "") return NaN;
-      const parsed = parseFloat(value);
-      return Number.isNaN(parsed) ? NaN : parsed;
-    }
+    /** Ease in and out: starts gently and lands gently. Matches the app's ease-in-out token. */
+    const easeGlide = cubicBezier(0.4, 0, 0.2, 1);
 
     /* The layout rects of one word. Range.getClientRects is missing in jsdom
        and can throw on a stale node, so a thrown call reads as no rect. */
@@ -1102,28 +1099,33 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /* Ensure the single difference-blend pill exists, positioned at the
-       target word's viewport rect. The pill is fixed, so it needs no scroll
-       offset. The pill is appended to document.documentElement so the word
-       itself is inside the inverted backdrop. */
+    /* The pill's base rect is the target word. Position and width travel by
+       transform only, so each frame stays off the layout path. */
+    function glideTransform(x, y, sx) {
+      return "translate(" + x + "px," + y + "px) scale(" + sx + ",1)";
+    }
+
+    /* Ensure the single highlight pill exists, positioned at the target word's
+       viewport rect, and return that rect. The pill is fixed, so it needs no
+       scroll offset. The pill is appended to document.documentElement so it
+       paints over the word. */
     function ensureMark(range) {
       const rects = wordRects(range);
       if (rects.length === 0) {
         removeMark();
-        return;
+        return null;
       }
       const rect = rects[0];
-      const left = Math.round(rect.left - MARK_PADDING_X) + "px";
-      const top = Math.round(rect.top - MARK_PADDING_Y) + "px";
-      const width = Math.round(rect.width + MARK_PADDING_X * 2) + "px";
-      const height = Math.round(rect.height + MARK_PADDING_Y * 2) + "px";
+      const target = {
+        left: Math.round(rect.left - MARK_PADDING_X),
+        top: Math.round(rect.top - MARK_PADDING_Y),
+        width: Math.round(rect.width + MARK_PADDING_X * 2),
+        height: Math.round(rect.height + MARK_PADDING_Y * 2)
+      };
       if (reading.mark !== null && reading.mark.isConnected) {
         /* Update the existing pill to the new word's position. */
-        reading.mark.style.left = left;
-        reading.mark.style.top = top;
-        reading.mark.style.width = width;
-        reading.mark.style.height = height;
-        return;
+        positionMark(reading.mark, target);
+        return target;
       }
       removeMark();
       const mark = document.createElement("div");
@@ -1131,22 +1133,30 @@ window.__ModuleLoader__.load({
       mark.setAttribute("aria-hidden", "true");
       mark.style.position = "fixed";
       mark.style.borderRadius = MARK_RADIUS_PX + "px";
-      mark.style.background = "#fff";
-      mark.style.mixBlendMode = "difference";
+      /* A translucent accent shade keeps the word readable on light and dark
+         pages without a blend mode or a full-page backdrop group. */
+      mark.style.background = MARK_FILL;
       mark.style.pointerEvents = "none";
       mark.style.boxSizing = "border-box";
+      mark.style.transformOrigin = "left top";
+      mark.style.willChange = "transform";
       mark.style.zIndex = "2147483646";
       mark.style.display = "block";
-      mark.style.left = left;
-      mark.style.top = top;
-      mark.style.width = width;
-      mark.style.height = height;
+      positionMark(mark, target);
       document.documentElement.appendChild(mark);
       reading.mark = mark;
+      return target;
     }
 
-    /* Paint the difference-blend pill for the given token, with optional
-       glide animation from the previous position. */
+    function positionMark(mark, rect) {
+      mark.style.left = rect.left + "px";
+      mark.style.top = rect.top + "px";
+      mark.style.width = rect.width + "px";
+      mark.style.height = rect.height + "px";
+    }
+
+    /* Paint the highlight pill for the given token, with optional glide
+       animation from the previous position. */
     function paintWord(token) {
       const range = tokenRange(token);
       if (!preferences.captions && !reading.forceCaptions) {
@@ -1154,16 +1164,16 @@ window.__ModuleLoader__.load({
         return;
       }
       const previous = reading.paintedRange;
-      const fromLeft = markOffset(reading.mark?.style.left);
-      const fromTop = markOffset(reading.mark?.style.top);
-      const fromWidth = markOffset(reading.mark?.style.width);
-      const settlesInstantly = !markGlides() || previous === null || reading.mark === null;
-      ensureMark(range);
-      if (settlesInstantly) {
+      const from = reading.drawn;
+      const settlesInstantly =
+        !markGlides() || previous === null || reading.mark === null || from === null;
+      const to = ensureMark(range);
+      if (settlesInstantly || to === null) {
         cancelTween();
         reading.paintedRange = range;
+        reading.drawn = to;
       } else {
-        startTween(range, { left: fromLeft, top: fromTop, width: fromWidth });
+        startTween(range, from, to);
       }
       /* Learn the scrollport even with follow off, so a manual scroll keeps
          the fixed pill on the word. */
@@ -1171,46 +1181,37 @@ window.__ModuleLoader__.load({
       followRange(token, range);
     }
 
-    /* Glide the pill position and width together in one rAF loop. */
-    function startTween(range, from) {
+    /* Glide the pill position and width together in one rAF loop. Position and
+       width travel by transform, so the pill's base rect stays the target. */
+    function startTween(range, from, to) {
       cancelTween();
       const mark = reading.mark;
-      const rects = wordRects(range);
-      if (mark === null || rects.length === 0) {
+      if (mark === null || to.width <= 0) {
         reading.paintedRange = range;
+        reading.drawn = to;
         return;
       }
-      const toLeft = markOffset(mark.style.left);
-      const toTop = markOffset(mark.style.top);
-      const toWidth = markOffset(mark.style.width);
-      if (
-        Number.isNaN(toLeft) ||
-        Number.isNaN(toTop) ||
-        Number.isNaN(toWidth) ||
-        Number.isNaN(from.left) ||
-        Number.isNaN(from.top) ||
-        Number.isNaN(from.width)
-      ) {
-        reading.paintedRange = range;
-        return;
-      }
-      const dx = from.left - toLeft;
-      const dy = from.top - toTop;
-      const w0 = from.width;
-      const w1 = toWidth;
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      /* A word on another line animates on its own line: sliding the pill there
+         would sweep it diagonally across the text between the two lines. */
+      const crossesLines = Math.abs(dy) >= 1;
+      const travelX = crossesLines ? 0 : dx;
+      const travelY = crossesLines ? 0 : dy;
+      const sx0 = from.width / to.width;
       const tween = {
         raf: 0,
         elapsed: 0,
         last: null,
         mark: mark,
         range: range,
-        dx: dx,
-        dy: dy,
-        w0: w0,
-        w1: w1
+        to: to,
+        dx: travelX,
+        dy: travelY,
+        sx0: sx0
       };
-      mark.style.transform = "translate(" + dx + "px," + dy + "px)";
-      mark.style.width = w0 + "px";
+      reading.paintedRange = range;
+      mark.style.transform = glideTransform(travelX, travelY, sx0);
       const frame = function () {
         if (reading.tween !== tween) return;
         if (!range.startContainer.isConnected) {
@@ -1223,14 +1224,21 @@ window.__ModuleLoader__.load({
         tween.elapsed = Math.min(tween.elapsed + step, MARK_TRANSITION_MS);
         const t = tween.elapsed / MARK_TRANSITION_MS;
         const p = easeGlide(t);
-        mark.style.transform = "translate(" + dx * (1 - p) + "px," + dy * (1 - p) + "px)";
-        mark.style.width = w0 + (w1 - w0) * p + "px";
+        const sx = tween.sx0 + (1 - tween.sx0) * p;
+        mark.style.transform = glideTransform(tween.dx * (1 - p), tween.dy * (1 - p), sx);
+        reading.drawn = {
+          left: tween.to.left + tween.dx * (1 - p),
+          top: tween.to.top + tween.dy * (1 - p),
+          width: tween.to.width * sx,
+          height: tween.to.height
+        };
         if (t < 1) {
           tween.raf = window.requestAnimationFrame(frame);
           return;
         }
         cancelTween();
         reading.paintedRange = tween.range;
+        reading.drawn = tween.to;
         /* The target rect can move mid-glide (follow scroll, host layout). */
         repositionMark();
       };
@@ -1269,7 +1277,7 @@ window.__ModuleLoader__.load({
       if (reading.activeToken < 0 || reading.tokens === null) return;
       const token = reading.tokens[reading.activeToken];
       if (!token.node.isConnected) return;
-      ensureMark(tokenRange(token));
+      reading.drawn = ensureMark(tokenRange(token));
     }
 
     /* Resolve the scrollport of the painted word, and keep it while the word
